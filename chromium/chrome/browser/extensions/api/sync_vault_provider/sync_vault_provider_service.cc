@@ -9,6 +9,7 @@
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/numerics/safe_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
@@ -146,10 +147,24 @@ void SyncVaultProviderService::CreateVault(const std::string& provider_id,
                                            const std::string& vault_uuid,
                                            const std::string& name,
                                            ResponseCallback callback) {
+  // Store only a name that listing accepts.
+  std::string truncated;
+  base::TruncateUTF8ToByteSize(name, kMaximumDisplayNameBytes, &truncated);
+  std::optional<std::string> display_name =
+      SanitizeSyncVaultProviderDisplayText(truncated, kMaximumDisplayNameBytes);
+  if (!display_name) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(std::move(callback),
+                       base::unexpected(Failure{Error::kInvalidData})));
+    return;
+  }
+
   provider_api::CreateVaultRequest request;
   request.request_id = NextRequestId();
   request.vault_uuid = vault_uuid;
-  request.display_name = name;
+  base::TruncateUTF8ToByteSize(*display_name, kMaximumDisplayNameBytes,
+                               &request.display_name);
   Dispatch(provider_id, request.request_id, RequestType::kCreateVault,
            provider_api::OnCreateVaultRequested::kEventName,
            provider_api::OnCreateVaultRequested::Create(request),
